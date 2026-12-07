@@ -46,7 +46,7 @@ Pass the user ID either in the URL (`/api/users/:userId/...`), via the `x-user-i
 - `DELETE /api/cart` or `DELETE /api/users/:userId/cart` — Empty cart (or remove a single item when `productId` is passed in body/query)
 
 ### Orders (1-to-Many with User)
-- `POST /api/orders` or `POST /api/users/:userId/orders` — Place order from all cart items & empty the cart
+- `POST /api/orders`, `POST /api/users/:userId/orders`, `POST /api/cart/order`, or `POST /api/create-order` — Place order from all cart items & empty the cart
 - `GET /api/orders` or `GET /api/users/:userId/orders` — Retrieve & `console.log` user's previous orders (`getUserOrders`) and return formatted order history
 - `GET /api/orders/:orderId` or `GET /api/users/:userId/orders/:orderId` — Get a single order belonging to the user
 

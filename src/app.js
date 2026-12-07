@@ -4,6 +4,8 @@ const userRoutes = require('./routes/userRoutes');
 const productRoutes = require('./routes/productRoutes');
 const cartRoutes = require('./routes/cartRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const resolveUser = require('./middleware/resolveUser');
+const { placeOrder } = require('./controllers/orderController');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -19,6 +21,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/cart', cartRoutes);
 app.use('/api/orders', orderRoutes);
+app.post('/api/create-order', resolveUser, placeOrder);
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Route not found' });

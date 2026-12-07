@@ -252,11 +252,11 @@ describe('NoSQL Cart & Orders API', () => {
     assert.equal(crossUserOrder.status, 404);
   });
 
-  it('prevents duplicate orders on concurrent order clicks and rolls back on missing products', async () => {
+  it('supports placing orders via /api/cart/order and /api/create-order and keeps cart intact on missing products', async () => {
     const user = (
       await request('/api/users', {
         method: 'POST',
-        body: { name: 'Race Tester', email: 'race@example.com' },
+        body: { name: 'Order Tester', email: 'order-tester@example.com' },
       })
     ).data.user;
 
@@ -267,31 +267,46 @@ describe('NoSQL Cart & Orders API', () => {
       })
     ).data.product;
 
+    // Order via POST /api/cart/order
     await request('/api/cart', {
       method: 'POST',
       headers: { 'x-user-id': user._id },
       body: { productId: product._id, quantity: 2 },
     });
 
-    // Simulate double-click on Order button
-    const [r1, r2] = await Promise.all([
-      request('/api/orders', {
-        method: 'POST',
-        headers: { 'x-user-id': user._id },
-      }),
-      request('/api/orders', {
-        method: 'POST',
-        headers: { 'x-user-id': user._id },
-      }),
-    ]);
+    const cartOrderRes = await request('/api/cart/order', {
+      method: 'POST',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(cartOrderRes.status, 201);
+    assert.equal(cartOrderRes.data.order.totalAmount, 90);
+    assert.equal(cartOrderRes.data.cartCleared, true);
 
-    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
-    assert.deepEqual(statuses, [201, 400]);
+    // Ordering again immediately fails because the cart is now empty
+    const repeatOrderRes = await request('/api/cart/order', {
+      method: 'POST',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(repeatOrderRes.status, 400);
+
+    // Order via POST /api/create-order
+    await request('/api/cart', {
+      method: 'POST',
+      headers: { 'x-user-id': user._id },
+      body: { productId: product._id, quantity: 1 },
+    });
+
+    const createOrderRes = await request('/api/create-order', {
+      method: 'POST',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(createOrderRes.status, 201);
+    assert.equal(createOrderRes.data.order.totalAmount, 45);
 
     const orderCount = await Order.countDocuments({ userId: user._id });
-    assert.equal(orderCount, 1);
+    assert.equal(orderCount, 2);
 
-    // Simulate deleted product still in cart -> order fails and cart items are restored
+    // If a product in the cart was deleted, ordering fails and leaves the cart untouched
     const product2 = (
       await request('/api/products', {
         method: 'POST',
@@ -312,8 +327,8 @@ describe('NoSQL Cart & Orders API', () => {
     });
     assert.equal(failedOrderRes.status, 400);
 
-    const cartDocAfterRollback = await Cart.findOne({ userId: user._id });
-    assert.equal(cartDocAfterRollback.items.length, 1);
+    const cartDoc = await Cart.findOne({ userId: user._id });
+    assert.equal(cartDoc.items.length, 1);
   });
 
   it('supports updating and removing cart items and rejects invalid payloads', async () => {

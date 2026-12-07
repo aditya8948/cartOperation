@@ -1,6 +1,5 @@
 const Cart = require('../models/Cart');
 const Order = require('../models/Order');
-const Product = require('../models/Product');
 const HttpError = require('../utils/httpError');
 const { roundCurrency, validateObjectId } = require('../utils/formatters');
 
@@ -10,38 +9,52 @@ const ORDER_POPULATE = [
 ];
 
 /**
- * Format an Order document into a presentation-ready payload for the Orders page.
+ * Format an Order document into a clean object for API responses and the Orders page.
  * @param {import('mongoose').Document} order
  */
 function formatOrderResponse(order) {
-  const items = order.items.map((item) => {
-    const productObj =
-      item.productId && typeof item.productId === 'object' && item.productId._id
-        ? item.productId
-        : null;
+  const items = [];
 
-    return {
-      productId: productObj ? productObj._id : item.productId,
+  for (const item of order.items) {
+    let productId = item.productId;
+    let imageUrl = item.imageUrl || '';
+
+    if (item.productId && item.productId._id) {
+      productId = item.productId._id;
+      if (!imageUrl) {
+        imageUrl = item.productId.imageUrl || '';
+      }
+    }
+
+    items.push({
+      productId,
       title: item.title,
       price: item.price,
-      imageUrl: item.imageUrl || productObj?.imageUrl || '',
+      imageUrl,
       quantity: item.quantity,
       subtotal: roundCurrency(item.price * item.quantity),
-    };
-  });
+    });
+  }
 
-  const userObj =
-    order.userId && typeof order.userId === 'object' && order.userId._id
-      ? order.userId
-      : null;
+  let user = { _id: order.userId };
+  if (order.userId && order.userId._id) {
+    user = {
+      _id: order.userId._id,
+      name: order.userId.name,
+      email: order.userId.email,
+    };
+  }
+
+  let itemCount = 0;
+  for (const item of items) {
+    itemCount += item.quantity;
+  }
 
   return {
     orderId: order._id,
-    user: userObj
-      ? { _id: userObj._id, name: userObj.name, email: userObj.email }
-      : { _id: order.userId },
+    user,
     items,
-    itemCount: items.reduce((sum, item) => sum + item.quantity, 0),
+    itemCount,
     totalAmount: order.totalAmount,
     status: order.status,
     createdAt: order.createdAt,
@@ -70,68 +83,65 @@ async function getUserOrders(userId) {
 }
 
 /**
- * Place an order from all items in the user's cart, then empty the cart.
+ * Place an order using all items in the user's cart, then empty the cart.
  */
 async function placeOrder(req, res) {
-  // Atomically claim non-empty cart items and empty the cart to prevent double-order races
-  const previousCart = await Cart.findOneAndUpdate(
-    { userId: req.user._id, 'items.0': { $exists: true } },
-    { $set: { items: [] } },
-    { returnDocument: 'before' }
+  // Step 1: Find this user's cart and load product details for each item
+  const cart = await Cart.findOne({ userId: req.user._id }).populate(
+    'items.productId'
   );
 
-  if (!previousCart || previousCart.items.length === 0) {
+  // Step 2: Do not allow placing an order if the cart is empty
+  if (!cart || cart.items.length === 0) {
     throw new HttpError(400, 'Cart is empty. Add items before placing an order.');
   }
 
-  try {
-    const productIds = previousCart.items.map((item) => item.productId);
-    const products = await Product.find({ _id: { $in: productIds } });
-    const productMap = new Map(products.map((p) => [String(p._id), p]));
+  // Step 3: Copy cart items into order items and add up totalAmount
+  const orderItems = [];
+  let totalAmount = 0;
 
-    const orderItems = previousCart.items.map((cartItem) => {
-      const product = productMap.get(String(cartItem.productId));
-      if (!product) {
-        throw new HttpError(
-          400,
-          'One or more products in your cart no longer exist. Please refresh your cart.'
-        );
-      }
+  for (const cartItem of cart.items) {
+    const product = cartItem.productId;
 
-      return {
-        productId: product._id,
-        title: product.title,
-        price: product.price,
-        imageUrl: product.imageUrl || '',
-        quantity: cartItem.quantity,
-      };
+    if (!product) {
+      throw new HttpError(
+        400,
+        'One or more products in your cart no longer exist. Please refresh your cart.'
+      );
+    }
+
+    orderItems.push({
+      productId: product._id,
+      title: product.title,
+      price: product.price,
+      imageUrl: product.imageUrl || '',
+      quantity: cartItem.quantity,
     });
 
-    const totalAmount = roundCurrency(
-      orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
-    );
-
-    const createdOrder = await Order.create({
-      userId: req.user._id,
-      items: orderItems,
-      totalAmount,
-    });
-
-    await createdOrder.populate(ORDER_POPULATE);
-
-    return res.status(201).json({
-      message: 'Order placed successfully',
-      order: formatOrderResponse(createdOrder),
-      cartCleared: true,
-    });
-  } catch (err) {
-    // Restore original cart items if order creation did not succeed
-    await Cart.updateOne(
-      { userId: req.user._id, 'items.0': { $exists: false } },
-      { $set: { items: previousCart.items } }
-    );
-    throw err;
+    totalAmount += product.price * cartItem.quantity;
   }
+
+  totalAmount = roundCurrency(totalAmount);
+
+  // Step 4: Save the new order with the user's ID in the Orders collection
+  const createdOrder = await Order.create({
+    userId: req.user._id,
+    items: orderItems,
+    totalAmount,
+  });
+
+  // Step 5: Empty the user's cart after the order is saved
+  cart.items = [];
+  await cart.save();
+
+  // Step 6: Populate user & product details for the response
+  await createdOrder.populate(ORDER_POPULATE);
+
+  return res.status(201).json({
+    message: 'Order placed successfully',
+    order: formatOrderResponse(createdOrder),
+    cartCleared: true,
+  });
 }
 
 /**
