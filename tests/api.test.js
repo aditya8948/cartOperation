@@ -359,4 +359,124 @@ describe('NoSQL Cart & Orders API', () => {
     assert.equal(removedViaPatch.status, 200);
     assert.equal(removedViaPatch.data.items.length, 0);
   });
+
+  it('deletes items from cart via DELETE, body productId, and POST /delete without dropping other items', async () => {
+    const user = (
+      await request('/api/users', {
+        method: 'POST',
+        body: { name: 'Dana', email: 'dana@example.com' },
+      })
+    ).data.user;
+
+    const [p1, p2, p3, p4] = await Promise.all([
+      request('/api/products', { method: 'POST', body: { title: 'Item 1', price: 10 } }),
+      request('/api/products', { method: 'POST', body: { title: 'Item 2', price: 20 } }),
+      request('/api/products', { method: 'POST', body: { title: 'Item 3', price: 30 } }),
+      request('/api/products', { method: 'POST', body: { title: 'Item 4', price: 40 } }),
+    ]).then((responses) => responses.map((r) => r.data.product));
+
+    for (const p of [p1, p2, p3, p4]) {
+      await request('/api/cart', {
+        method: 'POST',
+        headers: { 'x-user-id': user._id },
+        body: { productId: p._id, quantity: 1 },
+      });
+    }
+
+    // 1) Delete via DELETE /api/cart/:productId
+    const del1 = await request(`/api/cart/${p1._id}`, {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(del1.status, 200);
+    assert.equal(del1.data.message, 'Item removed from cart');
+    assert.equal(del1.data.totalItems, 3);
+    assert.equal(del1.data.totalAmount, 90);
+
+    // 2) Delete via nested DELETE /api/users/:userId/cart/:productId
+    const del2 = await request(`/api/users/${user._id}/cart/${p2._id}`, {
+      method: 'DELETE',
+    });
+    assert.equal(del2.status, 200);
+    assert.equal(del2.data.totalItems, 2);
+    assert.equal(del2.data.totalAmount, 70);
+
+    // 3) Delete via POST /api/cart/delete with { productId }
+    const del3 = await request('/api/cart/delete', {
+      method: 'POST',
+      headers: { 'x-user-id': user._id },
+      body: { productId: p3._id },
+    });
+    assert.equal(del3.status, 200);
+    assert.equal(del3.data.totalItems, 1);
+    assert.equal(del3.data.totalAmount, 40);
+
+    // 4) Empty productId on DELETE /api/cart returns 400 and does NOT clear remaining item
+    const badClear = await request('/api/cart', {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+      body: { productId: '' },
+    });
+    assert.equal(badClear.status, 400);
+
+    // 5) DELETE /api/cart with { productId } deletes only that item
+    const del4 = await request('/api/cart', {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+      body: { productId: p4._id },
+    });
+    assert.equal(del4.status, 200);
+    assert.deepEqual(del4.data.items, []);
+    assert.equal(del4.data.totalAmount, 0);
+
+    // 6) Deleting missing item returns 404; invalid productId returns 400
+    const missingItem = await request(`/api/cart/${p1._id}`, {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(missingItem.status, 404);
+
+    const invalidItem = await request('/api/cart/not-an-id', {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(invalidItem.status, 400);
+
+    // 7) Concurrent deletes of two different products leave the third intact
+    for (const p of [p1, p2, p3]) {
+      await request('/api/cart', {
+        method: 'POST',
+        headers: { 'x-user-id': user._id },
+        body: { productId: p._id, quantity: 1 },
+      });
+    }
+
+    const [c1, c2] = await Promise.all([
+      request(`/api/cart/${p1._id}`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': user._id },
+      }),
+      request(`/api/cart/${p2._id}`, {
+        method: 'DELETE',
+        headers: { 'x-user-id': user._id },
+      }),
+    ]);
+    assert.equal(c1.status, 200);
+    assert.equal(c2.status, 200);
+
+    const afterConcurrent = await request('/api/cart', {
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(afterConcurrent.data.items.length, 1);
+    assert.equal(String(afterConcurrent.data.items[0].productId), String(p3._id));
+
+    // 8) DELETE /api/cart without productId clears all remaining items
+    const cleared = await request('/api/cart', {
+      method: 'DELETE',
+      headers: { 'x-user-id': user._id },
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.data.message, 'Cart cleared');
+    assert.deepEqual(cleared.data.items, []);
+  });
 });

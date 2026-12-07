@@ -36,6 +36,24 @@ const cartSchema = new mongoose.Schema(
   }
 );
 
+/**
+ * Atomically remove a product from a user's cart.
+ * Returns the updated cart document, or null if the user has no cart or the item was absent.
+ * @param {import('mongoose').Types.ObjectId|string} userId
+ * @param {import('mongoose').Types.ObjectId|string} productId
+ * @returns {Promise<import('mongoose').Document|null>}
+ */
+cartSchema.statics.deleteItemFromCart = function deleteItemFromCart(
+  userId,
+  productId
+) {
+  return this.findOneAndUpdate(
+    { userId, 'items.productId': productId },
+    { $pull: { items: { productId } } },
+    { returnDocument: 'after' }
+  );
+};
+
 const Cart = mongoose.model('Cart', cartSchema);
 
 module.exports = Cart;

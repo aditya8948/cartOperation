@@ -14,6 +14,7 @@ router.use(resolveUser);
 
 router.get('/', getCart);
 router.post('/', addToCart);
+router.post('/delete', removeFromCart);
 router.patch('/:productId', updateCartItem);
 router.delete('/:productId', removeFromCart);
 router.delete('/', clearCart);

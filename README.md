@@ -41,8 +41,9 @@ Pass the user ID either in the URL (`/api/users/:userId/...`), via the `x-user-i
 - `GET /api/cart` or `GET /api/users/:userId/cart` — Get user's cart with subtotals & total
 - `POST /api/cart` or `POST /api/users/:userId/cart` — Add item (`{ productId, quantity }`)
 - `PATCH /api/cart/:productId` or `PATCH /api/users/:userId/cart/:productId` — Update quantity (`0` removes item)
-- `DELETE /api/cart/:productId` or `DELETE /api/users/:userId/cart/:productId` — Remove item
-- `DELETE /api/cart` or `DELETE /api/users/:userId/cart` — Empty cart
+- `DELETE /api/cart/:productId` or `DELETE /api/users/:userId/cart/:productId` — Remove item from cart
+- `POST /api/cart/delete` or `POST /api/users/:userId/cart/delete` — Remove item from cart (`{ productId }`)
+- `DELETE /api/cart` or `DELETE /api/users/:userId/cart` — Empty cart (or remove a single item when `productId` is passed in body/query)
 
 ### Orders (1-to-Many with User)
 - `POST /api/orders` or `POST /api/users/:userId/orders` — Place order from all cart items & empty the cart
